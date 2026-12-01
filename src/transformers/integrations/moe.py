@@ -117,7 +117,6 @@ def batched_mm_experts_forward(
 ) -> torch.Tensor:
     num_top_k = top_k_index.size(-1)
     num_tokens = hidden_states.size(0)
-    hidden_dim = hidden_states.size(-1)
 
     # S is the number of selected tokens-experts pairs (S = num_tokens * num_top_k)
     # Replicate each token num_top_k times to align with the flattened (S,) routing tensors.
@@ -129,7 +128,7 @@ def batched_mm_experts_forward(
     if self._is_expert_parallel:
         sentinel_mask = expert_ids >= self.num_experts
         # Clamp EP sentinels so `gate_up_proj[expert_ids]` stays in-bounds. Routing weights are already
-        # zero at sentinel slots (RouterParallel masks them at dispatch), so the weighted mul drops
+        # zero at sentinel slots (the EP implementation masks them at dispatch), so the weighted mul drops
         # those contributions — we pay the wasted GEMM compute because batched_mm has no offset to skip.
         # Out-of-place to avoid mutating the caller's routing tensor (a contiguous `reshape(-1)` aliases it).
         expert_ids = expert_ids.clamp(0, self.num_experts - 1)
@@ -178,7 +177,7 @@ def batched_mm_experts_forward(
     # index_add_ with duplicate indices is non-deterministic on CUDA due to atomicAdd
     # index_add_ accumulates in-place using the dtype of the output tensor (fp16/bf16)
     # reshape+sum accumulates in fp32 which is more stable for low precision training/inference.
-    final_hidden_states = weighted_out.view(num_tokens, num_top_k, hidden_dim).sum(dim=1)
+    final_hidden_states = weighted_out.view(num_tokens, num_top_k, -1).sum(dim=1)
 
     return final_hidden_states.to(hidden_states.dtype)
 
@@ -430,7 +429,6 @@ def grouped_mm_experts_forward(
     device = hidden_states.device
     num_top_k = top_k_index.size(-1)
     num_tokens = hidden_states.size(0)
-    hidden_dim = hidden_states.size(-1)
 
     # S is the number of selected tokens-experts pairs (S = num_tokens * num_top_k)
     sample_weights = top_k_weights.reshape(-1)  # (S,)
@@ -532,7 +530,7 @@ def grouped_mm_experts_forward(
     # index_add_ with duplicate indices is non-deterministic on CUDA due to atomicAdd
     # index_add_ accumulates in-place using the dtype of the output tensor (fp16/bf16)
     # reshape+sum accumulates in fp32 which is more stable for low precision training/inference.
-    final_hidden_states = weighted_out.view(num_tokens, num_top_k, hidden_dim).sum(dim=1)
+    final_hidden_states = weighted_out.view(num_tokens, num_top_k, -1).sum(dim=1)
 
     return final_hidden_states.to(hidden_states.dtype)
 
